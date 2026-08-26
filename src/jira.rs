@@ -518,6 +518,80 @@ impl JiraClient {
         Ok(json!({ "ok": true }))
     }
 
+    /// Get the changelog (history) for a Jira issue.
+    pub async fn get_changelog(
+        &self,
+        issue_key: &str,
+        max_results: u32,
+        start_at: u32,
+    ) -> Result<Value, String> {
+        let key = issue_key.trim();
+        if key.is_empty() {
+            return Err("issue_key must not be empty".into());
+        }
+
+        let max = max_results.clamp(1, 100);
+        let url = format!(
+            "{}/issue/{}/changelog?startAt={}&maxResults={}",
+            self.api_root,
+            encode_path_segment(key),
+            start_at,
+            max
+        );
+        let raw: Value = self.get_json(&url).await?;
+
+        let total = raw.get("total").and_then(|t| t.as_u64());
+        let is_last = raw.get("isLast").and_then(|v| v.as_bool()).unwrap_or(true);
+
+        let histories = raw
+            .get("values")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|entry| {
+                        let obj = entry.as_object()?;
+                        let items = obj
+                            .get("items")
+                            .and_then(|i| i.as_array())
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .filter_map(|item| {
+                                        let io = item.as_object()?;
+                                        Some(json!({
+                                            "field": io.get("field").and_then(|x| x.as_str()),
+                                            "fieldtype": io.get("fieldtype").and_then(|x| x.as_str()),
+                                            "from": io.get("from").and_then(|x| x.as_str()),
+                                            "fromString": io.get("fromString").and_then(|x| x.as_str()),
+                                            "to": io.get("to").and_then(|x| x.as_str()),
+                                            "toString": io.get("toString").and_then(|x| x.as_str()),
+                                        }))
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+
+                        Some(json!({
+                            "id": obj.get("id").and_then(|x| x.as_str()),
+                            "author": obj.get("author").map(slim_user).unwrap_or(Value::Null),
+                            "created": obj.get("created").and_then(|x| x.as_str()),
+                            "items": items,
+                        }))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        Ok(json!({
+            "key": key,
+            "startAt": start_at,
+            "maxResults": max,
+            "total": total,
+            "isLast": is_last,
+            "histories": histories,
+        }))
+    }
+
     /// List available transitions for a Jira issue.
     pub async fn get_transitions(&self, issue_key: &str) -> Result<Value, String> {
         let key = issue_key.trim();

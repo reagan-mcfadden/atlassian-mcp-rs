@@ -160,6 +160,22 @@ struct DeleteAttachmentParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+struct GetChangelogParams {
+    /// Jira issue key, e.g. `PROJ-123`
+    issue_key: String,
+    /// Maximum changelog entries to return (1–100, default 100)
+    #[serde(default = "default_changelog_max")]
+    max_results: u32,
+    /// Pagination offset (default 0)
+    #[serde(default)]
+    start_at: u32,
+}
+
+fn default_changelog_max() -> u32 {
+    100
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 struct GetTransitionsParams {
     /// Jira issue key, e.g. `PROJ-123`
     issue_key: String,
@@ -681,6 +697,26 @@ impl AtlassianMcp {
         let jira = JiraClient::new(self.http.clone(), &creds);
         let value = jira
             .delete_attachment(&p.attachment_id)
+            .await
+            .map_err(|e| ErrorData::internal_error(e, None))?;
+
+        serde_json::to_string_pretty(&value)
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))
+    }
+
+    #[tool(
+        name = "jira_get_changelog",
+        description = "Get the changelog (history) for a Jira issue. Returns a paginated list of all field changes: who changed what, when, from/to values. Useful for tracking status transitions, assignment changes, field edits, etc."
+    )]
+    async fn jira_get_changelog(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(p): Parameters<GetChangelogParams>,
+    ) -> Result<String, ErrorData> {
+        let creds = Self::resolve(&parts)?;
+        let jira = JiraClient::new(self.http.clone(), &creds);
+        let value = jira
+            .get_changelog(&p.issue_key, p.max_results, p.start_at)
             .await
             .map_err(|e| ErrorData::internal_error(e, None))?;
 
